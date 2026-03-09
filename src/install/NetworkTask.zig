@@ -100,41 +100,20 @@ pub fn forManifest(
             encoded_name = try std.mem.replaceOwned(u8, stack_fallback_allocator.get(), name, "/", "%2f");
         }
 
-        const tmp = bun.jsc.URL.join(
-            bun.String.borrowUTF8(scope.url.href),
-            bun.String.borrowUTF8(encoded_name),
-        );
-        defer tmp.deref();
+        // Use string concatenation instead of WHATWG URL.join to avoid path segment replacement.
+        // WHATWG URL resolution replaces the last path segment when the base URL has no trailing
+        // slash: new URL('pkg', 'https://host/api/npm/npm-remote') => 'https://host/api/npm/pkg'
+        // We want the package name appended: 'https://host/api/npm/npm-remote/pkg'
+        const registry_url = strings.withoutTrailingSlash(scope.url.href);
 
-        if (tmp.tag == .Dead) {
-            if (!is_optional) {
-                this.package_manager.log.addErrorFmt(
-                    null,
-                    logger.Loc.Empty,
-                    allocator,
-                    "Failed to join registry {f} and package {f} URLs",
-                    .{ bun.fmt.QuotedFormatter{ .text = scope.url.href }, bun.fmt.QuotedFormatter{ .text = name } },
-                ) catch |err| bun.handleOom(err);
-            } else {
-                this.package_manager.log.addWarningFmt(
-                    null,
-                    logger.Loc.Empty,
-                    allocator,
-                    "Failed to join registry {f} and package {f} URLs",
-                    .{ bun.fmt.QuotedFormatter{ .text = scope.url.href }, bun.fmt.QuotedFormatter{ .text = name } },
-                ) catch |err| bun.handleOom(err);
-            }
-            return error.InvalidURL;
-        }
-
-        if (!(tmp.hasPrefixComptime("https://") or tmp.hasPrefixComptime("http://"))) {
+        if (!(strings.hasPrefixComptime(registry_url, "https://") or strings.hasPrefixComptime(registry_url, "http://"))) {
             if (!is_optional) {
                 this.package_manager.log.addErrorFmt(
                     null,
                     logger.Loc.Empty,
                     allocator,
                     "Registry URL must be http:// or https://\nReceived: \"{f}\"",
-                    .{tmp},
+                    .{bun.fmt.QuotedFormatter{ .text = registry_url }},
                 ) catch |err| bun.handleOom(err);
             } else {
                 this.package_manager.log.addWarningFmt(
@@ -142,14 +121,13 @@ pub fn forManifest(
                     logger.Loc.Empty,
                     allocator,
                     "Registry URL must be http:// or https://\nReceived: \"{f}\"",
-                    .{tmp},
+                    .{bun.fmt.QuotedFormatter{ .text = registry_url }},
                 ) catch |err| bun.handleOom(err);
             }
             return error.InvalidURL;
         }
 
-        // This actually duplicates the string! So we defer deref the WTF managed one above.
-        break :blk try tmp.toOwnedSlice(allocator);
+        break :blk try std.fmt.allocPrint(allocator, "{s}/{s}", .{ registry_url, encoded_name });
     };
 
     var last_modified: string = "";

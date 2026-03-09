@@ -9,6 +9,56 @@ beforeEach(() => {
 });
 
 // https://github.com/oven-sh/bun/issues/2462
+test("custom registry with subpath and no trailing slash appends package name correctly", async () => {
+  const urls: string[] = [];
+
+  using server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      urls.push(req.url);
+      return Response.json({ broken: true, message: "This is a test response" });
+    },
+  });
+  const { port, hostname } = server;
+  await Bun.write(
+    join(package_dir, "bunfig.toml"),
+    `
+[install]
+cache = false
+registry = "http://${hostname}:${port}/api/npm/npm-remote"
+`,
+  );
+  await Bun.write(
+    join(package_dir, "package.json"),
+    JSON.stringify({
+      name: "test",
+      version: "0.0.0",
+      dependencies: {
+        "react": "^18.0.0",
+      },
+    }),
+  );
+
+  await using proc = Bun.spawn({
+    cmd: [bunExe(), "install", "--force"],
+    env: bunEnv,
+    cwd: package_dir,
+    stdout: "ignore",
+    stderr: "ignore",
+    stdin: "ignore",
+  });
+
+  // The install should fail, but we're just testing the request goes to the right route.
+  expect(await proc.exited).toBe(1);
+
+  expect(urls.length).toBe(1);
+  // Package name must be appended to the full registry path, not replace the last segment.
+  // Bug: http://${hostname}:${port}/api/npm/react (npm-remote segment replaced)
+  // Fix: http://${hostname}:${port}/api/npm/npm-remote/react (appended correctly)
+  expect(urls).toEqual([`http://${hostname}:${port}/api/npm/npm-remote/react`]);
+});
+
+// https://github.com/oven-sh/bun/issues/2462
 test("custom registry doesn't have multiple trailing slashes in pathname", async () => {
   const urls: string[] = [];
 
